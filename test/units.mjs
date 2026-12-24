@@ -66,9 +66,13 @@ same('rail collapsed by him is not the window hiding it', fit(500, { railOff: tr
 same('list collapsed by him stays collapsed', panes(fit(500, { listOff: true })), [64, 0, 436]);
 
 for (const [name, want] of [
-  // Two or more words: the first letter of the first two
-  ['Blue Lotus Studio', 'BL'], ['nur aisyah', 'NA'], ['Tea & Rice House', 'TR'], ['(Block A)', 'BA'], ['Élodie Roux', 'ÉR'], ['D3 Group', 'DG'],
-  ['Anna-Lee', 'AL'], ['陈 伟', '陈伟'], ['BlueLotus Studio', 'BS'],
+  // Two words: the first letter of each. Three or more: of the first three
+  ['Lotus Studio', 'LS'], ['nur aisyah', 'NA'], ['(Block A)', 'BA'], ['Élodie Roux', 'ÉR'], ['D3 Group', 'DG'],
+  ['Anna-Lee', 'AL'], ['陈 伟', '陈伟'], ['BlueLotus Studio', 'BS'], ['The Loft', 'TL'], ['Mee & Co', 'MC'],
+  ['Blue Lotus Studio', 'BLS'], ['Kedai Lampu Indah', 'KLI'], ['Tea & Rice House', 'TRH'], ['one two three four', 'OTT'],
+  // ... small joining words don't count, unless one comes first
+  ['Hana A Pinch of Salt', 'HPS'], ['A Pinch of Salt', 'APS'], ['The Rice House', 'TRH'], ['House of Clay', 'HC'], ['Amir bin Yusof', 'AY'],
+  ['Up and at', 'UAA'], ['Block of the', 'BOT'],
   // One word: the first letter, then the next consonant
   ['TOOQII', 'TQ'], ['Marbles', 'MR'], ['Ibexon', 'IB'], ['River (Block A)', 'RV'], ['Team [East]', 'TM'], ['~Hana', 'HN'], ['🌿 Plants', 'PL'],
   ['Shop.example', 'SH'], ['René', 'RN'], ['Sky', 'SK'], ["O'Hara", 'OH'], ['B2B', 'B2'], ['7Eves', '7E'],

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.5.0
+// @version     1.5.1
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
@@ -184,7 +184,7 @@
         return { narrow, thin, list, drawn, names, room, railAuto, railHidden, chat: free - list, tight: narrow && free - list < 415 };
     }
 
-    // "Blue Lotus Studio" → BL. One word: its first letter and next consonant,
+    // "Blue Lotus Studio" → BLS, "Lotus Studio" → LS. One word: its first letter and next consonant,
     // "Marbles" → MR, "TOOQII" → TQ, or the second letter when there is none,
     // "Lee" → LE. A bare number → its last 4 digits. Never blank for a name.
     // Runs in the page only: nothing is stored or sent.
@@ -212,7 +212,11 @@
         }
         const letter = (w) => w.match(/[\p{L}\p{N}]/u)[0];
         const upper = (t) => t.toLocaleUpperCase();
-        if (words.length > 1) return upper(letter(words[0]) + letter(words[1]));
+        if (words.length > 1) {
+            // "Hana A Pinch of Salt" → HPS: small words don't count, but a first one does.
+            const main = words.length > 2 ? words.filter((w, i) => !i || !JOINING.test(w)) : words;
+            return upper((main.length > 1 ? main : words).slice(0, 3).map(letter).join(""));
+        }
         // Two words run together, "BlueLotus", read as two.
         const joined = words[0].match(/\p{Ll}(\p{Lu})/u);
         if (joined) return upper(letter(words[0]) + joined[1]);
@@ -221,6 +225,7 @@
         const next = (/^\p{Script=Latin}/u.test(head) && rest.find((c) => !vowel(c))) || rest[0] || "";
         return upper(head + next);
     }
+    const JOINING = /^(?:an?|and|at|by|for|in|of|on|the|to|with|bin|binti|bte|dan|di|de|la)$/i;
     // What a reader sees as one character: a letter with its marks, a whole emoji.
     function characters(text) {
         if (!Intl.Segmenter) return text.match(/\P{M}\p{M}*/gu) || [];
