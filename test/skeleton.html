@@ -41,7 +41,7 @@
 </div></div></div></div>
 <script>
   // a person, a group, a bare phone number, one with no unread messages
-  const chats = [['Blue Lotus Studio', 2], ['Chess Club [East]', 14], ['+1 555-010-4321', 1], ['Parcels', 0]];
+  const chats = [['Blue Lotus Studio', 2], ['Chess Club [East]', 14], ['+1 555-010-4321', 1], ['Marbles', 0]];
   document.querySelector('[role=grid]').innerHTML = chats.map(([name, unread]) => `<div role="row"><div data-testid="cell-frame-container" class="row"><div><div class="avatar"></div></div><div class="text">
     <div><div data-testid="cell-frame-title"><span title="${name}">${name}</span></div><div data-testid="cell-frame-primary-detail"><span data-testid="chat-list-timestamp">12:57</span></div></div>
     <div data-testid="cell-frame-secondary" class="line">See you there${unread ? `<span data-testid="icon-unread-count"><span>${unread}</span></span>` : ''}</div></div></div></div>`).join('');

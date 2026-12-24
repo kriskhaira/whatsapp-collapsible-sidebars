@@ -66,9 +66,21 @@ same('rail collapsed by him is not the window hiding it', fit(500, { railOff: tr
 same('list collapsed by him stays collapsed', panes(fit(500, { listOff: true })), [64, 0, 436]);
 
 for (const [name, want] of [
-  ['Blue Lotus Studio', 'BL'], ['Parcels', 'P'], ['nur aisyah', 'NA'], ['Tea & Rice House', 'TR'], ['River (Block A)', 'R'], ['Team [East]', 'T'],
-  ['(Block A)', 'BA'], ['~Hana', 'H'], ['🌿 Plants', 'P'], ['🌿', '🌿'], ['陈伟', '陈'], ['Élodie Roux', 'ÉR'], ['Shop.example', 'S'], ['D3 Group', 'DG'],
-  ['+60 17-000 4321', '4321'], ['\u202a+60\u00a017‑000\u00a04321\u202c', '4321'], ['(555) 000-1234', '1234'], ['999', '9'], ['', ''], [null, ''],
+  // Two or more words: the first letter of the first two
+  ['Blue Lotus Studio', 'BL'], ['nur aisyah', 'NA'], ['Tea & Rice House', 'TR'], ['(Block A)', 'BA'], ['Élodie Roux', 'ÉR'], ['D3 Group', 'DG'],
+  ['Anna-Lee', 'AL'], ['陈 伟', '陈伟'], ['BlueLotus Studio', 'BS'],
+  // One word: the first letter, then the next consonant
+  ['TOOQII', 'TQ'], ['Marbles', 'MR'], ['Ibexon', 'IB'], ['River (Block A)', 'RV'], ['Team [East]', 'TM'], ['~Hana', 'HN'], ['🌿 Plants', 'PL'],
+  ['Shop.example', 'SH'], ['René', 'RN'], ['Sky', 'SK'], ["O'Hara", 'OH'], ['B2B', 'B2'], ['7Eves', '7E'],
+  // ... no consonant left: the second letter; only one letter: that one
+  ['Lee', 'LE'], ['Aoi', 'AO'], ['Zoë', 'ZO'], ['ION', 'IN'], ['J', 'J'], ['Q!', 'Q'],
+  // ... two words run together read as two
+  ['BlueLotus', 'BL'], ['iLamp', 'IL'],
+  // Other scripts: the first two characters, with their marks
+  ['陈伟', '陈伟'], ['海边小店', '海边'], ['伟', '伟'], ['김민준', '김민'], ['முருகன்', 'முரு'], ['கவி', 'கவி'], ['आशा', 'आशा'], ['سلام', 'سل'],
+  // Never a blank
+  ['🌿', '🌿'], ['❤️', '❤️'], ['👨‍👩‍👧 🏡', '👨‍👩‍👧'], ['★ ★', '★'], ['...', '.'], ['\u3164', '?'], ['\u200b', '?'], ['\u2800\u200d', '?'],
+  ['+60 17-000 4321', '4321'], ['\u202a+60\u00a017‑000\u00a04321\u202c', '4321'], ['(555) 000-1234', '1234'], ['999', '999'], ['0042', '0042'], ['', ''], [null, ''],
 ]) same(`initials of ${JSON.stringify(name)}`, initialsOf(name), want);
 
 console.log(`${n} checks passed`);

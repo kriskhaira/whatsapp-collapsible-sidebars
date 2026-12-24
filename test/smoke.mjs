@@ -72,10 +72,16 @@ try {
   }
   await resize(500); v = await look();
   same('500px: rail hidden, avatars, chat whole, no sideways scroll', [v.rail, v.list, v.chat, v.right, v.page], [0, 72, 428, 500, 500]);
-  same('initials for a person, a group, a phone number, one word', v.initials, ['BL', 'CC', '4321', 'P']);
-  same('full names kept for hover', v.names, ['Blue Lotus Studio', 'Chess Club [East]', '+1 555-010-4321', 'Parcels']);
+  same('initials for a person, a group, a phone number, one word', v.initials, ['BL', 'CC', '4321', 'MR']);
+  same('full names kept for hover', v.names, ['Blue Lotus Studio', 'Chess Club [East]', '+1 555-010-4321', 'Marbles']);
   same('names hidden, unread badges shown', [v.nameShown, v.badges], [[false, false, false, false], ['2', '14', '1', '']]);
   same('badges at the top of the avatar, not a line lower', v.badgeTop <= 5, true);
+  // WhatsApp puts other chats in the same rows as the list scrolls: the initials follow, and are never blank
+  const rename = async (names) => { await js(`document.querySelectorAll('[data-testid=cell-frame-container]').forEach((c, i) => { const s = c.querySelector('[data-testid=cell-frame-title] span'); s.title = s.textContent = ${JSON.stringify(names)}[i]; })`); await sleep(200); return (await look()).initials; };
+  same('one word: first letter and next consonant, or the second letter', await rename(['TOOQII', 'Ibexon', 'Lee', 'BlueLotus']), ['TQ', 'IB', 'LE', 'BL']);
+  same('Chinese, Tamil, an emoji, a symbol', await rename(['陈伟', 'முருகன்', '🌿', '★']), ['陈伟', 'முரு', '🌿', '★']);
+  same('the initials fit under the avatar, on one line', await js(`(() => { const c = document.createElement('canvas').getContext('2d'); c.font = '12px sans-serif'; return [...document.querySelectorAll('[data-whc-initials]')].every((e) => c.measureText(e.dataset.whcInitials).width <= 64); })()`), true);
+  await rename(['Blue Lotus Studio', 'Chess Club [East]', '+1 555-010-4321', 'Marbles']);
   // The divider: pulled right for the moment, in a window too narrow to give that width
   const saved = v.stored;
   await drag(200, async () => { v = await look(); same('500px, dragging to 200: the list follows, names shown', [v.list, v.nameShown, v.times], [200, NAMES, 0]); });

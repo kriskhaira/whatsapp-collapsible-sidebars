@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.4.0
+// @version     1.5.0
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
@@ -184,25 +184,47 @@
         return { narrow, thin, list, drawn, names, room, railAuto, railHidden, chat: free - list, tight: narrow && free - list < 415 };
     }
 
-    // "Blue Lotus Studio" → BL, "Parcels" → P, a bare phone number → its last 4
-    // digits. Runs in the page only: nothing is stored or sent.
+    // "Blue Lotus Studio" → BL. One word: its first letter and next consonant,
+    // "Marbles" → MR, "TOOQII" → TQ, or the second letter when there is none,
+    // "Lee" → LE. A bare number → its last 4 digits. Never blank for a name.
+    // Runs in the page only: nothing is stored or sent.
     function initialsOf(name) {
         const clean = String(name || "")
-            .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+            .replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
             .normalize("NFC")
             .trim();
         const digits = clean.replace(/\D/g, "");
+        if (/^\d{1,4}$/.test(clean)) return clean;
         if (digits.length >= 5 && /^[+\d\s().\-\u2010-\u2015]+$/.test(clean)) return digits.slice(-4);
-        const first = (t) =>
+        // Hangul fillers count as letters but draw nothing.
+        const wordsIn = (t) =>
             t
+                .replace(/[\u115f\u1160\u3164\uffa0]/g, " ")
                 .split(/[\s/|·•,_&+\u2010-\u2015-]+/)
-                .map((w) => (w.match(/[\p{L}\p{N}]/u) || [""])[0])
-                .filter(Boolean);
+                .filter((w) => /[\p{L}\p{N}]/u.test(w));
         // Skip what's in brackets, unless the whole name is in brackets.
-        let letters = first(clean.replace(/[([{][^)\]}]*[)\]}]?/g, " "));
-        if (!letters.length) letters = first(clean);
-        if (!letters.length) return [...clean][0] || ""; // an emoji-only name
-        return letters.slice(0, 2).join("").toLocaleUpperCase();
+        let words = wordsIn(clean.replace(/[([{][^)\]}]*[)\]}]?/g, " "));
+        if (!words.length) words = wordsIn(clean);
+        if (!words.length) {
+            // Emoji or symbols only: the first one that draws something.
+            const seen = characters(clean).find((c) => /[^\p{C}\p{Z}\p{M}\u2800\u3164]/u.test(c));
+            return seen || (name ? "?" : "");
+        }
+        const letter = (w) => w.match(/[\p{L}\p{N}]/u)[0];
+        const upper = (t) => t.toLocaleUpperCase();
+        if (words.length > 1) return upper(letter(words[0]) + letter(words[1]));
+        // Two words run together, "BlueLotus", read as two.
+        const joined = words[0].match(/\p{Ll}(\p{Lu})/u);
+        if (joined) return upper(letter(words[0]) + joined[1]);
+        const [head, ...rest] = characters(words[0]).filter((c) => /[\p{L}\p{N}]/u.test(c));
+        const vowel = (c) => /^[aeiouæœøı]/i.test(c.normalize("NFD"));
+        const next = (/^\p{Script=Latin}/u.test(head) && rest.find((c) => !vowel(c))) || rest[0] || "";
+        return upper(head + next);
+    }
+    // What a reader sees as one character: a letter with its marks, a whole emoji.
+    function characters(text) {
+        if (!Intl.Segmenter) return text.match(/\P{M}\p{M}*/gu) || [];
+        return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((s) => s.segment);
     }
 
     // ============================================================
@@ -324,7 +346,9 @@
                 cell.querySelector('[data-testid="cell-frame-title"] span[title]') ||
                 cell.querySelector("span[title]");
             const title = cell.querySelector('[data-testid="cell-frame-title"]');
-            const name = (span ? span.getAttribute("title") : title ? title.textContent : "").trim();
+            // WhatsApp draws emoji as pictures: their text is in alt.
+            const drawn = title ? [...title.querySelectorAll("img[alt]")].map((i) => i.alt).join("") : "";
+            const name = (span ? span.getAttribute("title") : title ? title.textContent.trim() || drawn : "").trim();
             if (cell.dataset.whcName === name) return;
             cell.dataset.whcName = name;
             cell.dataset.whcInitials = initialsOf(name);
