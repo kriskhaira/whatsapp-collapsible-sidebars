@@ -1,0 +1,54 @@
+// Offline tests for the pure parts: which pane gives way at which width, and the initials.
+// Run: node test/units.mjs · exit 0 = all passed
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const src = readFileSync(new URL('../whatsapp-collapsible-sidebars.user.js', import.meta.url), 'utf8');
+const from = src.indexOf('const APP_MIN = 748;');
+const to = src.indexOf('// STATE', from);
+assert.ok(from > 0 && to > from, 'the narrow-window block is where the test expects it');
+const block = src.slice(from, src.lastIndexOf('// ====', to));
+const { fitPanes, initialsOf } = new Function(`${block}\nreturn { fitPanes, initialsOf };`)();
+
+const base = { wanted: 250, thinSet: false, railOff: false, railForced: false, listOff: false };
+const fit = (vw, over = {}) => fitPanes({ ...base, vw, ...over });
+const panes = (f) => [f.railHidden ? 0 : 64, f.list, f.chat];
+let n = 0;
+const same = (name, got, want) => { n++; assert.deepEqual(got, want, name); };
+
+// From 748px up nothing changes
+for (const vw of [748, 752, 780, 1053, 2000]) same(`${vw}: his widths as set`, panes(fit(vw)), [64, 250, vw - 314]);
+same('a list wider than usual is left alone at 780', fit(780, { wanted: 600 }).list, 600);
+// Narrower: list, then avatars, then the rail
+same('730: the list gives first', panes(fit(730)), [64, 246, 420]);
+same('704: the list at its thinnest with names', panes(fit(704)), [64, 220, 420]);
+same('703: avatars', panes(fit(703)), [64, 72, 567]);
+same('556: rail still there', panes(fit(556)), [64, 72, 420]);
+same('555: rail goes', panes(fit(555)), [0, 72, 483]);
+same('500: the chat keeps its usual room', panes(fit(500)), [0, 72, 428]);
+same('360: still whole', panes(fit(360)), [0, 72, 288]);
+// The panes always add up to the window, whatever is set
+for (let vw = 360; vw < 1200; vw += 1)
+  for (const wanted of [80, 219, 220, 250, 340, 500])
+    for (const o of [{}, { railOff: true }, { listOff: true }, { thinSet: true }, { railForced: true }]) {
+      const f = fit(vw, { wanted, ...o });
+      const [rail, list, chat] = panes(f);
+      assert.equal(rail + list + chat, vw);
+      assert.ok(list === 0 || list === 72 || list >= 220, `${vw}/${wanted}: list ${list} is a broken width`);
+      if (vw < 748) assert.ok(chat >= (o.railForced ? 224 : 288), `${vw}/${wanted}: chat ${chat}`);
+      n++;
+    }
+// His own settings
+same('divider dragged thin: avatars at any width', panes(fit(1053, { thinSet: true })), [64, 72, 917]);
+same('a stored width too thin for names: avatars', fit(780, { wanted: 133 }).list, 72);
+same('rail asked back at 500', panes(fit(500, { railForced: true })), [64, 72, 364]);
+same('rail collapsed by him is not the window hiding it', fit(500, { railOff: true }).railAuto, false);
+same('list collapsed by him stays collapsed', panes(fit(500, { listOff: true })), [64, 0, 436]);
+
+for (const [name, want] of [
+  ['Blue Lotus Studio', 'BL'], ['Parcels', 'P'], ['nur aisyah', 'NA'], ['Tea & Rice House', 'TR'], ['River (Block A)', 'R'], ['Team [East]', 'T'],
+  ['(Block A)', 'BA'], ['~Hana', 'H'], ['🌿 Plants', 'P'], ['🌿', '🌿'], ['陈伟', '陈'], ['Élodie Roux', 'ÉR'], ['Shop.example', 'S'], ['D3 Group', 'DG'],
+  ['+60 17-000 4321', '4321'], ['\u202a+60\u00a017‑000\u00a04321\u202c', '4321'], ['(555) 000-1234', '1234'], ['999', '9'], ['', ''], [null, ''],
+]) same(`initials of ${JSON.stringify(name)}`, initialsOf(name), want);
+
+console.log(`${n} checks passed`);

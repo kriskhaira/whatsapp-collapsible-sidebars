@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.2.2
+// @version     1.3.0
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
 // @contributor imxitiz (original author)
-// @contributor kriskhaira (fork: carets follow the resize drag, hide under popovers)
+// @contributor kriskhaira (fork: carets follow the resize drag, hide under popovers; panes adapt to a narrow window)
 // @homepageURL https://github.com/kriskhaira/whatsapp-collapsible-sidebars
 // @match       https://web.whatsapp.com/
-// @description Collapse/expand the WhatsApp Web icon rail AND the chat list with clickable carets (chat-list caret on by default; falls back to hover show/hide when disabled), plus a draggable handle to resize the chat list width.
+// @description Collapse/expand the WhatsApp Web icon rail AND the chat list with clickable carets (chat-list caret on by default; falls back to hover show/hide when disabled), plus a draggable handle to resize the chat list width. In a narrow window the list shrinks to avatars with initials, then the rail hides, so the open chat always fits.
 // @downloadURL https://raw.githubusercontent.com/kriskhaira/whatsapp-collapsible-sidebars/main/whatsapp-collapsible-sidebars.user.js
 // @updateURL   https://raw.githubusercontent.com/kriskhaira/whatsapp-collapsible-sidebars/main/whatsapp-collapsible-sidebars.user.js
 // ==/UserScript==
@@ -133,8 +133,81 @@
     const MAX_WAIT_MS = 5000;
 
     // ============================================================
+    // NARROW WINDOWS — the panes give way so the open chat always fits
+    // ============================================================
+    // WhatsApp stops shrinking at 748px: below that it keeps the page 748px
+    // wide and scrolls sideways, cutting the chat off on the right. We lift
+    // that floor and give up room in this order: the list shrinks, then turns
+    // into avatars with initials, then the icon rail hides. From 748px up
+    // nothing changes, unless the divider is dragged too thin for a name and
+    // a time on one line: then the list shows avatars there too.
+    const APP_MIN = 748;
+    const RAIL_WIDTH = 64;
+    const THIN_WIDTH = 72; // avatars + initials
+    const TEXT_MIN = 220; // narrowest list with a name and a time on one line
+    const CHAT_MIN = 420; // a photo album or PDF card fits whole
+    const SEARCH_WIDTH = 280; // the thin list, opened over the chat to search
+
+    // Pure: window and settings in, pane widths out. No state, so widening
+    // the window again brings back exactly what was set before.
+    function fitPanes({ vw, wanted, thinSet, railOff, railForced, listOff }) {
+        const narrow = vw < APP_MIN;
+        const rail = railOff ? 0 : RAIL_WIDTH;
+        let list = listOff ? 0 : wanted;
+        let thin = !listOff && (thinSet || wanted < TEXT_MIN);
+        let room = Infinity; // the widest the list may be
+        if (narrow) {
+            // Never ask for more chat than his own list width left at 748px.
+            room = vw - rail - Math.min(CHAT_MIN, Math.max(300, APP_MIN - rail - wanted));
+            if (!listOff && !thin && room < wanted) {
+                if (room >= TEXT_MIN) list = room;
+                else thin = true;
+            }
+        }
+        if (thin) list = THIN_WIDTH;
+        const railAuto = narrow && !railOff && vw - RAIL_WIDTH - list < CHAT_MIN;
+        const railHidden = railOff || (railAuto && !railForced);
+        const chat = vw - (railHidden ? 0 : RAIL_WIDTH) - list;
+        return { narrow, thin, list, room, railAuto, railHidden, chat, tight: narrow && chat < 415 };
+    }
+
+    // "Blue Lotus Studio" → BL, "Parcels" → P, a bare phone number → its last 4
+    // digits. Runs in the page only: nothing is stored or sent.
+    function initialsOf(name) {
+        const clean = String(name || "")
+            .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+            .normalize("NFC")
+            .trim();
+        const digits = clean.replace(/\D/g, "");
+        if (digits.length >= 5 && /^[+\d\s().\-\u2010-\u2015]+$/.test(clean)) return digits.slice(-4);
+        const first = (t) =>
+            t
+                .split(/[\s/|·•,_&+\u2010-\u2015-]+/)
+                .map((w) => (w.match(/[\p{L}\p{N}]/u) || [""])[0])
+                .filter(Boolean);
+        // Skip what's in brackets, unless the whole name is in brackets.
+        let letters = first(clean.replace(/[([{][^)\]}]*[)\]}]?/g, " "));
+        if (!letters.length) letters = first(clean);
+        if (!letters.length) return [...clean][0] || ""; // an emoji-only name
+        return letters.slice(0, 2).join("").toLocaleUpperCase();
+    }
+
+    // ============================================================
     // STATE
     // ============================================================
+    // The list width he set, in px. Kept across window resizes; worked out
+    // again only when the list is redrawn in a window of 748px or more.
+    let wantedPx = 0;
+    // The divider was dragged down to the avatars.
+    let thinSet = getLocalStorageItem("chatListThin") === "true";
+    // He asked for the rail back while a narrow window had hidden it.
+    let railForced = false;
+    let searching = false; // typing in the list's search box
+    let fit = null; // the last fitPanes() result
+    let resizingWindow = false;
+    let resizeTimer = null;
+    let rowObserver = null;
+    let rowRaf = null;
     let hasInitialized = false;
     let eventParent;
     let isResizing = false;
@@ -184,7 +257,116 @@
         const parentWidth = sidebar.parentElement
             ? sidebar.parentElement.clientWidth
             : window.innerWidth;
-        return Math.round(parentWidth * (userDefinedFlexBasis / 100));
+        // Below 748px WhatsApp's page used to stay 748px wide.
+        return Math.round(Math.max(parentWidth, APP_MIN) * (userDefinedFlexBasis / 100));
+    }
+
+    function computeFit() {
+        const sidebar = queryFirst(Selectors.sidebar, "sidebar");
+        if (sidebar && (!wantedPx || (!resizingWindow && window.innerWidth >= APP_MIN))) {
+            wantedPx = getSidebarPixelWidth(sidebar);
+        }
+        fit = fitPanes({
+            vw: window.innerWidth,
+            wanted: wantedPx,
+            thinSet,
+            railOff: railCollapsed,
+            railForced,
+            listOff: !chatListVisible,
+        });
+        if (!fit.railAuto) railForced = false; // wide enough again: back to normal
+        return fit;
+    }
+
+    // Tell the static stylesheet which look applies. On <html>, outside <body>,
+    // to stay clear of WhatsApp's observer.
+    function markLook() {
+        const look = [
+            fit.narrow && "narrow",
+            fit.thin && !searching && "thin",
+            fit.thin && searching && "searching",
+            fit.tight && "tight",
+            fit.railAuto && "rail-auto",
+        ].filter(Boolean).join(" ");
+        if (document.documentElement.dataset.whc !== look) {
+            document.documentElement.dataset.whc = look;
+        }
+        watchRows(fit.thin);
+    }
+
+    // ============================================================
+    // INITIALS — the thin list shows them in place of the name
+    // ============================================================
+    function labelRows() {
+        rowRaf = null;
+        const side = document.getElementById("side");
+        if (!side) return;
+        side.querySelectorAll('[data-testid="cell-frame-container"]').forEach((cell) => {
+            const span =
+                cell.querySelector('[data-testid="cell-frame-title"] span[title]') ||
+                cell.querySelector("span[title]");
+            const title = cell.querySelector('[data-testid="cell-frame-title"]');
+            const name = (span ? span.getAttribute("title") : title ? title.textContent : "").trim();
+            if (cell.dataset.whcName === name) return;
+            cell.dataset.whcName = name;
+            cell.dataset.whcInitials = initialsOf(name);
+            cell.title = name;
+            cell.setAttribute("aria-label", name);
+        });
+    }
+
+    function watchRows(on) {
+        const side = document.getElementById("side");
+        if (on && side && !rowObserver) {
+            // WhatsApp reuses rows as the list scrolls and reorders.
+            rowObserver = new MutationObserver(() => {
+                if (!rowRaf) rowRaf = requestAnimationFrame(labelRows);
+            });
+            rowObserver.observe(side, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["title"] });
+            labelRows();
+        } else if (!on && rowObserver) {
+            rowObserver.disconnect();
+            rowObserver = null;
+            document.querySelectorAll("[data-whc-name]").forEach((cell) => {
+                delete cell.dataset.whcName;
+                delete cell.dataset.whcInitials;
+                cell.removeAttribute("title");
+                cell.removeAttribute("aria-label");
+            });
+        }
+    }
+
+    // The search box in the thin list opens the list over the chat, so the
+    // results can be read; it closes shortly after the box loses focus.
+    let searchTimer = null;
+    function onSearchFocus(e) {
+        const inSearch = e.target.closest && e.target.closest('#side [data-testid="chat-list-search-container"]');
+        if (!inSearch) return;
+        clearTimeout(searchTimer);
+        if (e.type === "focusin") {
+            searching = true;
+            renderChatListStyle();
+        } else {
+            searchTimer = setTimeout(() => {
+                searching = false;
+                renderChatListStyle();
+            }, 300);
+        }
+    }
+
+    // The window changed size: same settings, new fit.
+    function onWindowResize() {
+        resizingWindow = true;
+        clearTimeout(resizeTimer);
+        const railWas = fit && fit.railHidden;
+        renderChatListStyle();
+        if (fit.railHidden !== railWas) applyRailState();
+        refreshCaretIcons();
+        positionCarets();
+        resizeTimer = setTimeout(() => {
+            resizingWindow = false;
+            animateCarets(420);
+        }, 200);
     }
 
     /**
@@ -195,9 +377,10 @@
      */
     function renderChatListStyle() {
         if (!dynamicStyleEl) return;
-        const sidebar = queryFirst(Selectors.sidebar, "sidebar");
-        const px = sidebar ? getSidebarPixelWidth(sidebar) : 0;
-        const transition = isResizing
+        const { list, thin } = computeFit();
+        markLook();
+        const px = thin && searching ? SEARCH_WIDTH : list;
+        const transition = isResizing || resizingWindow
             ? "none"
             : "flex-basis .35s ease, max-width .35s ease, min-width .35s ease, width .35s ease";
 
@@ -209,6 +392,10 @@
             css +=
                 `.whc-chatlist{flex:0 0 ${px}px!important;` +
                 `max-width:${px}px!important;min-width:${px}px!important;}`;
+            if (px !== list) {
+                // Searching: drawn wider over the chat, which doesn't move.
+                css += `.whc-chatlist{margin-inline-end:${list - px}px!important;z-index:300!important;}`;
+            }
         } else {
             // A 0-width box still renders its borders as a 1px line, so we must
             // explicitly zero them out — otherwise a stray "edge" line lingers
@@ -231,7 +418,7 @@
         // borders normally hug the rail's right edge, but when the rail is
         // collapsed (or the chat list is hidden) they float free and show up as
         // two stray grey vertical lines. Zero them out in those states.
-        if (railCollapsed || !chatListVisible) {
+        if (fit.railHidden || !chatListVisible) {
             css +=
                 `[data-testid="drawer-left"],[data-testid="drawer-middle"]` +
                 `{border-inline-start-width:0!important;}`;
@@ -311,17 +498,25 @@
         if (!isResizing) return;
         const sidebar = queryFirst(Selectors.sidebar, "sidebar");
         if (!sidebar) return;
-        const containerWidth = sidebar.parentElement.clientWidth;
-        const newFlexBasis =
-            ((e.clientX - sidebar.getBoundingClientRect().left) /
-                containerWidth) *
-            100;
+        const { room } = computeFit();
+        // In a very narrow window only the avatars fit: the divider stays put
+        // and the width he set is kept for when the window widens.
+        if (room < TEXT_MIN) return;
+        const base = Math.max(sidebar.parentElement.clientWidth, APP_MIN);
+        const px = Math.min(e.clientX - sidebar.getBoundingClientRect().left, base * 0.8);
 
-        if (newFlexBasis >= 5 && newFlexBasis <= 80) {
-            userDefinedFlexBasis = newFlexBasis;
-            renderChatListStyle();
-            positionCarets(); // keep the chat-list caret on the edge being dragged
+        // Too thin for a name and a time on one line: straight to avatars, with
+        // no broken width in between. The last readable width is remembered.
+        thinSet = px < TEXT_MIN;
+        setLocalStorageItem("chatListThin", thinSet);
+        // At the limit a narrow window allows, keep the wider width he had.
+        if (!thinSet && !(px >= room && wantedPx >= room)) {
+            wantedPx = Math.round(Math.min(px, room));
+            userDefinedFlexBasis = (wantedPx / base) * 100;
         }
+        renderChatListStyle();
+        refreshCaretIcons();
+        positionCarets(); // keep the chat-list caret on the edge being dragged
 
         if (!userResizedOnce) {
             userResizedOnce = true;
@@ -353,9 +548,11 @@
     function applyRailState() {
         const rail = queryFirst(Selectors.header, "header");
         if (!rail) return;
-        rail.style.transition =
-            "width .25s ease, min-width .25s ease, opacity .25s ease";
-        if (railCollapsed) {
+        computeFit();
+        rail.style.transition = resizingWindow
+            ? "none"
+            : "width .25s ease, min-width .25s ease, opacity .25s ease";
+        if (fit.railHidden) {
             rail.style.width = "0px";
             rail.style.minWidth = "0px";
             rail.style.maxWidth = "0px";
@@ -398,6 +595,14 @@
     }
 
     function toggleRail() {
+        if (fit && fit.railAuto) {
+            // Hidden by the narrow window, not by him: show or hide it for now
+            // only, and leave his own setting alone.
+            railForced = !railForced;
+            applyRailState();
+            animateCarets(420);
+            return;
+        }
         railCollapsed = !railCollapsed;
         setLocalStorageItem("railCollapsed", railCollapsed);
         log("Icon rail collapsed:", railCollapsed);
@@ -458,8 +663,9 @@
     function refreshCaretIcons() {
         const railBtn = document.getElementById("whc-rail-toggle");
         if (railBtn) {
-            railBtn.textContent = railCollapsed ? "\u25B8" : "\u25C2";
-            railBtn.title = railCollapsed ? "Show icon rail" : "Hide icon rail";
+            const hidden = fit ? fit.railHidden : railCollapsed;
+            railBtn.textContent = hidden ? "\u25B8" : "\u25C2";
+            railBtn.title = hidden ? "Show icon rail" : "Hide icon rail";
         }
         const chatBtn = document.getElementById("whc-chatlist-toggle");
         if (chatBtn) {
@@ -560,7 +766,9 @@
         ["whc-rail-toggle", "whc-chatlist-toggle"].forEach((id) => {
             const btn = document.getElementById(id);
             if (!btn) return;
-            const occluded = isCaretOccluded(btn);
+            // In a narrow window the rail button has its own place under the
+            // avatars, clear of any popover.
+            const occluded = !(id === "whc-rail-toggle" && fit && fit.railAuto) && isCaretOccluded(btn);
             if (btn.classList.contains("whc-occluded") !== occluded) {
                 btn.classList.toggle("whc-occluded", occluded);
                 log(id, occluded ? "occluded" : "visible");
@@ -583,7 +791,7 @@
             renderChatListStyle();
         }
         // Keep the rail in its persisted state across re-renders.
-        if (railCollapsed && inboxSwitcher.style.width !== "0px") {
+        if (fit && fit.railHidden && inboxSwitcher.style.width !== "0px") {
             applyRailState();
         }
 
@@ -623,6 +831,169 @@
     // ============================================================
     // STYLES
     // ============================================================
+    // Looks for a narrow window and a thin list, switched by <html data-whc>.
+    // Keyed to data-testid, role and id: WhatsApp's class names change.
+    const CELL = '[data-testid="cell-frame-container"]';
+    const THIN = 'html[data-whc~="thin"] .whc-chatlist';
+    const NARROW_CSS = `
+                /* WhatsApp's 748px floor is what made the page scroll sideways. */
+                @media (max-width: 748px) {
+                    div.two { min-width: 0 !important; }
+                }
+                /* One line each, cut with an ellipsis, never broken mid-word. */
+                .whc-chatlist [data-testid="cell-frame-primary-detail"] span {
+                    white-space: nowrap !important;
+                }
+                html[data-whc~="narrow"] #pane-side ~ [role="button"] span {
+                    white-space: nowrap !important;
+                    overflow: hidden !important;
+                    text-overflow: ellipsis !important;
+                }
+                html[data-whc~="narrow"] #pane-side > button * {
+                    white-space: nowrap !important;
+                }
+                /* New chat, Settings and the like open in this drawer: 45% of a
+                   narrow window is too thin to use. */
+                html[data-whc~="narrow"] [data-testid="drawer-left"] {
+                    flex: 0 0 min(340px, 100%) !important;
+                    width: min(340px, 100%) !important;
+                    max-width: 100% !important;
+                }
+
+                /* ---- thin list: avatar, initials, unread badge ---- */
+                ${THIN} > header [data-testid="drawer-title-body"],
+                ${THIN} > header :has(> [data-testid="new-chat-prefetch-wrapper"]) > :not([data-testid="new-chat-prefetch-wrapper"]),
+                ${THIN} #side > [data-testid="chat_list_filters_row"],
+                ${THIN} #side > [data-testid="chat-butterbar"],
+                ${THIN} #side > [role="status"],
+                ${THIN} #pane-side ~ * {
+                    display: none !important;
+                }
+                ${THIN} > header > header {
+                    padding-inline: 0 !important;
+                }
+                ${THIN} > header > header > div {
+                    justify-content: center !important;
+                }
+                ${THIN} [data-testid="chat-list-search-container"] {
+                    padding-inline: 16px !important;
+                }
+                ${THIN} [data-testid="chat-list-search-container"] div:has(> div > input) {
+                    position: relative !important;
+                    width: 40px !important;
+                    min-width: 0 !important;
+                    padding-inline: 0 !important;
+                    justify-content: center !important;
+                }
+                ${THIN} [data-testid="chat-list-search-container"] div:has(> div > input) > div {
+                    margin: 0 !important;
+                    flex-grow: 0 !important;
+                }
+                /* The box stays clickable; its text doesn't show. */
+                ${THIN} [data-testid="chat-list-search-container"] input {
+                    position: absolute !important;
+                    inset: 0 !important;
+                    width: 100% !important;
+                    height: 100% !important;
+                    opacity: 0 !important;
+                    cursor: pointer !important;
+                }
+                ${THIN} #pane-side {
+                    scrollbar-width: none !important;
+                }
+                ${THIN} #pane-side > button {
+                    position: relative !important;
+                    overflow: hidden !important;
+                }
+                ${THIN} #pane-side > button * {
+                    position: static !important;
+                    visibility: hidden !important;
+                }
+                ${THIN} #pane-side > button :is(svg, svg *) {
+                    visibility: visible !important;
+                }
+                ${THIN} #pane-side > button svg {
+                    position: absolute !important;
+                    inset: 0 !important;
+                    margin: auto !important;
+                }
+                ${THIN} ${CELL} {
+                    flex-direction: column !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    gap: 1px !important;
+                    padding: 0 !important;
+                    margin-inline: 4px !important;
+                }
+                ${THIN} ${CELL} > div:first-child {
+                    zoom: 0.83;
+                }
+                ${THIN} ${CELL} > div:first-child > div {
+                    padding: 0 !important;
+                    height: auto !important;
+                }
+                ${THIN} ${CELL} > div:nth-child(2) {
+                    position: absolute !important;
+                    inset: 0 !important;
+                    padding: 0 !important;
+                    visibility: hidden !important;
+                    pointer-events: none !important;
+                }
+                /* WhatsApp sets visibility on some of the text itself. */
+                ${THIN} ${CELL} > div:nth-child(2) * {
+                    visibility: hidden !important;
+                }
+                ${THIN} ${CELL}::after {
+                    content: attr(data-whc-initials);
+                    font-size: 12px;
+                    line-height: 14px;
+                    font-weight: 600;
+                    color: var(--WDS-content-default);
+                    white-space: nowrap;
+                }
+                ${THIN} ${CELL} > div:nth-child(2) [data-testid="icon-unread-count"],
+                ${THIN} ${CELL} > div:nth-child(2) [data-testid="icon-unread-count"] * {
+                    visibility: visible !important;
+                }
+                ${THIN} ${CELL} [data-testid="icon-unread-count"] {
+                    position: absolute !important;
+                    top: 3px !important;
+                    inset-inline-end: 4px !important;
+                    box-shadow: 0 0 0 2px var(--WDS-surface-default, #fff);
+                }
+
+                /* ---- the rail's button, once the window has hidden the rail ---- */
+                html[data-whc~="rail-auto"] #whc-rail-toggle {
+                    top: auto;
+                    bottom: 10px;
+                    transform: translateX(20px);
+                    width: 32px;
+                    height: 32px;
+                    line-height: 32px;
+                    border-radius: 16px;
+                }
+                html[data-whc~="rail-auto"] .whc-chatlist #side {
+                    padding-bottom: 52px !important;
+                    box-sizing: border-box !important;
+                }
+
+                /* ---- a chat pane thinner than an album or a PDF card ---- */
+                html[data-whc~="tight"] #main div:has(> [data-testid="msg-container"]) {
+                    padding-inline: 14px !important;
+                }
+                html[data-whc~="tight"] #main [data-testid="msg-container"] {
+                    max-width: 100% !important;
+                }
+                html[data-whc~="tight"] #main [data-testid="msg-container"] :is(img, video, [style*="width"]) {
+                    max-width: 100% !important;
+                }
+                html[data-whc~="tight"] #main [data-testid="conversation-header"] > div:last-child > div,
+                html[data-whc~="tight"] #main [data-testid="conversation-header"] > div:last-child > div > div {
+                    column-gap: 0 !important;
+                    margin-inline-start: 0 !important;
+                }
+    `;
+
     function injectStyles() {
         if (!document.getElementById("whc-static-style")) {
             const staticStyle = document.createElement("style");
@@ -703,6 +1074,7 @@
                 #main span[data-lexical-text="true"] {
                     color: inherit !important;
                 }
+                ${NARROW_CSS}
             `;
             document.head.appendChild(staticStyle);
         }
@@ -756,7 +1128,9 @@
         // show/hide; in caret mode it only re-asserts our state across WhatsApp
         // re-renders (it returns early before any hover logic).
         document.addEventListener("mousemove", onMouseMove);
-        window.addEventListener("resize", positionCarets);
+        window.addEventListener("resize", onWindowResize);
+        document.addEventListener("focusin", onSearchFocus);
+        document.addEventListener("focusout", onSearchFocus);
         setInterval(() => {
             try {
                 updateCaretOcclusion();
