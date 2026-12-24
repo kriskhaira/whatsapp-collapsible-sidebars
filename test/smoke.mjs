@@ -99,6 +99,17 @@ try {
   same('a click in the open chat closes it', v.list, 72);
   await drag(200); await drag(30); v = await look();
   same('dragging it back closes it', [v.list, v.nameShown], [72, NONE]);
+  // The button came up where the page couldn't hear it: the next move has no button down
+  { const [x, y] = await at('#resize-handle'); await mouse('mousePressed', x, y); await mouse('mouseMoved', 150, y); await mouse('mouseMoved', 200, y);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 330, y, button: 'none', buttons: 0 }); await sleep(500); }
+  same('a lost release: the list stays where it was, and the drag is over', [(await look()).list, await js(`/dragging/.test(document.documentElement.dataset.whc)`)], [200, false]);
+  await js(`document.querySelector('#pane-side').addEventListener('click', (e) => { const p = e.currentTarget; p.innerHTML = p.innerHTML; }, { once: true })`);
+  await click('[data-testid=cell-frame-container]'); v = await look();
+  same('a click on a chat closes it when the page redraws the list at once', [v.list, v.nameShown], [72, NONE]);
+  await js(`(() => { const s = document.getElementById('side'), ask = s.querySelectorAll; window.passes = 0; s.querySelectorAll = function (q) { passes++; return ask.call(this, q); }; })()`);
+  await rename(['Lotus Studio', 'Chess Club [East]', '+1 555-010-4321', 'Marbles']);
+  same('new names are read once, not again for the script\'s own labels', await js(`(() => { const n = passes; delete document.getElementById('side').querySelectorAll; return n; })()`), 1);
+  await rename(['Blue Lotus Studio', 'Chess Club [East]', '+1 555-010-4321', 'Marbles']); v = await look();
   same('his saved widths are untouched', v.stored, saved);
 
   // Search: wide while he chooses, thin rows of the same look once he has picked, wide again from the box

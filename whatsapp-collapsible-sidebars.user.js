@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.5.2
+// @version     1.5.3
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
@@ -385,7 +385,9 @@
         const side = document.getElementById("side");
         if (on && side && !rowObserver) {
             // WhatsApp reuses rows as the list scrolls and reorders.
-            rowObserver = new MutationObserver(() => {
+            rowObserver = new MutationObserver((changes) => {
+                // The label just put on a row is no news.
+                if (changes.every((c) => c.type === "attributes" && c.target.dataset.whcName !== undefined)) return;
                 if (!rowRaf) rowRaf = requestAnimationFrame(labelRows);
             });
             rowObserver.observe(side, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["title"] });
@@ -566,6 +568,8 @@
 
     function resizeChatList(e) {
         if (!isResizing) return;
+        // Let go where the page couldn't hear it (another window, a dialog).
+        if (!(e.buttons & 1)) return stopResize();
         const sidebar = queryFirst(Selectors.sidebar, "sidebar");
         if (!sidebar) return;
         dragPx = Math.max(1, e.clientX - sidebar.getBoundingClientRect().left);
@@ -599,15 +603,20 @@
     // open chat (or drags it back). Never by itself: no timer, not on a scroll.
     function onClickAway(e) {
         if (isResizing || !e.target.closest) return;
+        // Asked now: WhatsApp may redraw the list, and the clicked row with it.
+        const row = e.target.closest('#pane-side [role="row"], #pane-side [role="listitem"]');
+        const button = e.target.closest("button, [aria-haspopup]");
+        const rowMenu = row && button && row.contains(button); // the row's own menu
+        const away = row ? !rowMenu : !!e.target.closest("#main");
+        // The rest after WhatsApp's own handler, so the click has done its job.
+        setTimeout(() => closePulledOut(away));
+    }
+    function closePulledOut(away) {
         if (searching && !document.querySelector(`${SEARCH_BOX} input:focus`)) {
             const input = document.querySelector(`${SEARCH_BOX} input`);
             if (input && !input.value) setSearching(false); // the ✕ emptied it
         }
-        if (!peekPx && !searching) return;
-        const row = e.target.closest('#pane-side [role="row"], #pane-side [role="listitem"]');
-        if (!row && !e.target.closest("#main")) return;
-        const button = e.target.closest("button, [aria-haspopup]");
-        if (row && button && row.contains(button)) return; // the row's own menu
+        if (!away || (!peekPx && !searching)) return;
         peekPx = 0;
         clearTimeout(searchTimer);
         searching = false;
@@ -938,7 +947,7 @@
                     animation: none !important; will-change: auto !important; contain: none !important; filter: none !important;`;
     const NARROW_CSS = `
                 /* WhatsApp's 748px floor is what made the page scroll sideways. */
-                @media (max-width: 748px) {
+                @media (max-width: 747.98px) {
                     div.two { min-width: 0 !important; }
                 }
                 /* One line each, cut with an ellipsis, never broken mid-word. */
@@ -1358,8 +1367,7 @@
         // re-renders (it returns early before any hover logic).
         document.addEventListener("mousemove", onMouseMove);
         window.addEventListener("resize", onWindowResize);
-        // After WhatsApp's own handler, so the click has done its job.
-        document.addEventListener("click", (e) => setTimeout(() => onClickAway(e)), true);
+        document.addEventListener("click", onClickAway, true);
         document.addEventListener("focusin", onSearchFocus);
         document.addEventListener("focusout", onSearchFocus);
         document.addEventListener("input", (e) => {
