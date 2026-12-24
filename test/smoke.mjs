@@ -100,6 +100,46 @@ try {
   await drag(200); await drag(30); v = await look();
   same('dragging it back closes it', [v.list, v.nameShown], [72, NONE]);
   same('his saved widths are untouched', v.stored, saved);
+
+  // Search: wide while he chooses, thin rows of the same look once he has picked, wide again from the box
+  const type = async (text) => { await send('Input.insertText', { text }); await sleep(600); };
+  const hits = () => js(`(() => {
+    const list = document.querySelector('.list').getBoundingClientRect(), seen = (e) => e && getComputedStyle(e).visibility === 'visible' && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none';
+    const rows = [...document.querySelectorAll('.hit')], out = { off: [], text: [], initials: [], low: [], tip: [] };
+    for (const r of rows) {
+      const box = r.getBoundingClientRect(), cell = r.querySelector('.cell');
+      for (const e of r.querySelectorAll('span, h2, button')) if (seen(e) && e.textContent.trim()) out.text.push(e.textContent.trim());
+      if (!cell) continue;
+      const pic = (cell.querySelector('.face') || cell.firstElementChild).getBoundingClientRect();
+      out.off.push(Math.abs(pic.left + pic.width / 2 - 36) <= 1 && Math.round(pic.width) === 40 && Math.round(pic.height) === 40);
+      out.initials.push(cell.dataset.whcInitials + (getComputedStyle(cell, '::after').content === JSON.stringify(cell.dataset.whcInitials) ? '' : ' not drawn'));
+      out.low.push(pic.top >= box.top && pic.bottom + 14 <= box.bottom + 1);
+      out.tip.push(cell.title);
+    }
+    return { list: Math.round(list.width), text: [...new Set(out.text)], centred: out.off.every(Boolean), inside: out.low.every(Boolean), initials: out.initials, tip: out.tip,
+      note: seen(document.querySelector('[data-testid=chatlist-e2e-message]')), names: rows.filter((r) => r.querySelector('.cell') && seen(r.querySelector('span[title]'))).length };
+  })()`);
+  await click('#side input'); v = await look();
+  same('a click in the search box opens the list over the chat', [v.list, v.over, v.chat], [280, true, 428]);
+  await type('lotus'); let h = await hits();
+  same('results: names readable, all of them', [h.list, h.names], [280, 7]);
+  await js(`document.activeElement.blur()`); await sleep(600);
+  same('it stays open while there are results and nothing is picked', (await look()).list, 280);
+  await click('.hit[data-kind=chat] .cell'); h = await hits(); v = await look();
+  same('a result picked: thin again, the chat whole', [h.list, v.over, v.chat], [72, false, 428]);
+  same('no scraps of text: section titles, times, snippets, Invite', [h.text, h.names, h.note], [[], 0, false]);
+  same('every result: a 40px picture, centred, inside its own row', [h.centred, h.inside], [true, true]);
+  same('initials for chats, contacts, people not on WhatsApp and messages', h.initials, ['BLS', 'MR', 'LPC', 'LSS', 'PT', 'BLS', 'CC']);
+  same('hover on a message says who, when and what', h.tip[5], 'Blue Lotus Studio, 12:57\nwhere the lotus grows');
+  same('a message uses the picture its chat has in the list', await js(`[...document.querySelectorAll('.hit[data-kind=message] .cell')].map((c) => /url/.test(c.style.getPropertyValue('--whc-face')))`), [true, false]);
+  await click('#side svg'); same('the search icon opens it wide again, results still there', [(await look()).list, (await hits()).names], [280, 7]);
+  await click('#main'); same('a click in the chat closes it', (await look()).list, 72);
+  await click('#side button:has(svg[width="20"])'); v = await look();
+  same('the ✕ clears it from the thin list, which stays thin', [v.list, v.initials], [72, ['BLS', 'CC', '4321', 'MR']]);
+  await click('#side input'); await type('lotus'); await click('#side button:has(svg[width="20"])'); v = await look();
+  same('the ✕ in the wide list clears it and goes back to thin', [v.list, v.initials], [72, ['BLS', 'CC', '4321', 'MR']]);
+  await click('#side input'); await js(`document.activeElement.blur()`); await sleep(700);
+  same('an empty search box closes when left', (await look()).list, 72);
   await resize(1000); v = await look();
   same('wide again: everything back', [v.rail, v.list, v.chat, v.nameShown, v.initials], [64, 332, 604, [true, true, true, true], ['', '', '', '']]);
   same('no errors on the page', errors, []);

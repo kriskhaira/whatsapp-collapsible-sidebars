@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.5.1
+// @version     1.5.2
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
@@ -145,6 +145,9 @@
     const TEXT_MIN = 220; // narrowest list with a name and a time on one line
     const CHAT_MIN = 420; // a photo album or PDF card fits whole
     const SEARCH_WIDTH = 280; // the thin list, opened over the chat to search
+
+    const MESSAGE = '[data-testid^="chatlist-message"]'; // a search hit: name, date, words, no picture
+    const ROWS = `:is([data-testid="cell-frame-container"], [data-testid="out-contact-cell"], ${MESSAGE})`;
 
     // Pure: window and settings in, pane widths out. No state, so widening
     // the window again brings back exactly what was set before.
@@ -342,11 +345,15 @@
     // ============================================================
     // INITIALS — the thin list shows them in place of the name
     // ============================================================
+    // Pictures seen beside a name, in memory only: a message found by a search
+    // comes with no picture, so it borrows its chat's.
+    const faces = new Map();
+
     function labelRows() {
         rowRaf = null;
         const side = document.getElementById("side");
         if (!side) return;
-        side.querySelectorAll('[data-testid="cell-frame-container"]').forEach((cell) => {
+        side.querySelectorAll(ROWS).forEach((cell) => {
             const span =
                 cell.querySelector('[data-testid="cell-frame-title"] span[title]') ||
                 cell.querySelector("span[title]");
@@ -354,11 +361,23 @@
             // WhatsApp draws emoji as pictures: their text is in alt.
             const drawn = title ? [...title.querySelectorAll("img[alt]")].map((i) => i.alt).join("") : "";
             const name = (span ? span.getAttribute("title") : title ? title.textContent.trim() || drawn : "").trim();
-            if (cell.dataset.whcName === name) return;
-            cell.dataset.whcName = name;
+            const message = cell.matches(MESSAGE);
+            const text = (id) => (cell.querySelector(`[data-testid="${id}"]`)?.textContent || "").trim();
+            const label = message ? `${name}, ${text("cell-frame-primary-detail")}\n${text("cell-frame-secondary")}` : name;
+            const photo = !message && name && cell.querySelector(":scope > div:first-child img");
+            if (photo && photo.src) {
+                if (faces.size > 500) faces.clear();
+                faces.set(name, photo.src);
+            }
+            if (cell.dataset.whcName === label) return;
+            cell.dataset.whcName = label;
             cell.dataset.whcInitials = initialsOf(name);
-            cell.title = name;
-            cell.setAttribute("aria-label", name);
+            cell.title = label;
+            cell.setAttribute("aria-label", label);
+            if (message) {
+                if (faces.has(name)) cell.style.setProperty("--whc-face", `url("${faces.get(name)}")`);
+                else cell.style.removeProperty("--whc-face");
+            }
         });
     }
 
@@ -379,25 +398,33 @@
                 delete cell.dataset.whcInitials;
                 cell.removeAttribute("title");
                 cell.removeAttribute("aria-label");
+                cell.style.removeProperty("--whc-face");
             });
         }
     }
 
-    // The search box in the thin list opens the list over the chat, so the
-    // results can be read; it closes shortly after the box loses focus.
+    // SEARCH — the thin list opens over the chat while he chooses a result, and
+    // goes thin again once he has picked one, clicked in the chat or cleared the
+    // box. Results stay in the thin list; a click on the search box opens it again.
+    const SEARCH_BOX = '#side [data-testid="chat-list-search-container"]';
     let searchTimer = null;
-    function onSearchFocus(e) {
-        const inSearch = e.target.closest && e.target.closest('#side [data-testid="chat-list-search-container"]');
-        if (!inSearch) return;
+    function setSearching(on) {
         clearTimeout(searchTimer);
+        if (searching === on) return;
+        searching = on;
+        renderChatListStyle();
+        animateCarets(420);
+    }
+    function onSearchFocus(e) {
+        if (!e.target.closest) return;
+        const box = e.target.matches("input, [contenteditable]") && e.target.closest(SEARCH_BOX);
         if (e.type === "focusin") {
-            searching = true;
-            renderChatListStyle();
-        } else {
-            searchTimer = setTimeout(() => {
-                searching = false;
-                renderChatListStyle();
-            }, 300);
+            if (box) setSearching(true);
+            else if (searching && e.target.closest("#main")) setSearching(false); // Enter on a result
+        } else if (box && !(e.target.value || e.target.textContent)) {
+            // Left empty: nothing to choose from.
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => setSearching(false), 300);
         }
     }
 
@@ -571,12 +598,19 @@
     // The pulled-out list goes back when he picks a chat in it or clicks in the
     // open chat (or drags it back). Never by itself: no timer, not on a scroll.
     function onClickAway(e) {
-        if (!peekPx || isResizing || !e.target.closest) return;
+        if (isResizing || !e.target.closest) return;
+        if (searching && !document.querySelector(`${SEARCH_BOX} input:focus`)) {
+            const input = document.querySelector(`${SEARCH_BOX} input`);
+            if (input && !input.value) setSearching(false); // the ✕ emptied it
+        }
+        if (!peekPx && !searching) return;
         const row = e.target.closest('#pane-side [role="row"], #pane-side [role="listitem"]');
         if (!row && !e.target.closest("#main")) return;
         const button = e.target.closest("button, [aria-haspopup]");
         if (row && button && row.contains(button)) return; // the row's own menu
         peekPx = 0;
+        clearTimeout(searchTimer);
+        searching = false;
         renderChatListStyle();
         animateCarets(420);
     }
@@ -889,10 +923,14 @@
     // ============================================================
     // Looks for a narrow window and a thin list, switched by <html data-whc>.
     // Keyed to data-testid, role and id: WhatsApp's class names change.
+    // ROWS, declared with the thin list's settings, are a chat, a contact who isn't
+    // on WhatsApp, and a message found by a search.
     const CELL = '[data-testid="cell-frame-container"]';
     const THIN = 'html[data-whc~="thin"] .whc-chatlist';
     const NAMES = 'html[data-whc~="names"] .whc-chatlist';
     const BADGE = '[data-testid="icon-unread-count"]';
+    // Drawn in a message's circle until its chat's picture is known.
+    const BUBBLE = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path d="M15 16h18a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H22l-5 4v-4h-2a2 2 0 0 1-2-2V18a2 2 0 0 1 2-2z" fill="#8696a0"/></svg>')}")`;
     const REST = ':is([data-testid="cell-frame-secondary"], [data-testid="cell-frame-title"] > div)';
     // The badge is placed from the row's corner. WhatsApp makes one of the
     // lines in between its anchor now and then, which put it a line too low.
@@ -980,7 +1018,7 @@
                     inset: 0 !important;
                     margin: auto !important;
                 }
-                ${THIN} ${CELL} {
+                ${THIN} ${ROWS} {
                     flex-direction: column !important;
                     align-items: center !important;
                     justify-content: center !important;
@@ -988,14 +1026,14 @@
                     padding: 0 !important;
                     margin-inline: 4px !important;
                 }
-                ${THIN} ${CELL} > div:first-child {
+                ${THIN} ${ROWS} > div:first-child {
                     zoom: 0.83;
                 }
-                ${THIN} ${CELL} > div:first-child > div {
+                ${THIN} ${ROWS} > div:first-child > div {
                     padding: 0 !important;
                     height: auto !important;
                 }
-                ${THIN} ${CELL} > div:nth-child(2) {
+                ${THIN} ${ROWS} > div:nth-child(2) {
                     position: absolute !important;
                     inset: 0 !important;
                     padding: 0 !important;
@@ -1005,11 +1043,11 @@
                 /* WhatsApp sets visibility on some of the text itself. Nothing
                    in here may be the badge's own frame of reference, or it
                    lands beside its line of text instead of on the avatar. */
-                ${THIN} ${CELL} > div:nth-child(2) * {
+                ${THIN} ${ROWS} > div:nth-child(2) * {
                     visibility: hidden !important;
                     ${NO_ANCHOR}
                 }
-                ${THIN} ${CELL}::after {
+                ${THIN} ${ROWS}::after {
                     content: attr(data-whc-initials);
                     font-size: 12px;
                     line-height: 14px;
@@ -1017,15 +1055,60 @@
                     color: var(--WDS-content-default);
                     white-space: nowrap;
                 }
-                ${THIN} ${CELL} > div:nth-child(2) ${BADGE},
-                ${THIN} ${CELL} > div:nth-child(2) ${BADGE} * {
+                ${THIN} ${ROWS} > div:nth-child(2) ${BADGE},
+                ${THIN} ${ROWS} > div:nth-child(2) ${BADGE} * {
                     visibility: visible !important;
                 }
-                ${THIN} ${CELL} > div:nth-child(2) ${BADGE} {
+                ${THIN} ${ROWS} > div:nth-child(2) ${BADGE} {
                     position: absolute !important;
                     top: 3px !important;
                     inset-inline-end: 4px !important;
                     box-shadow: 0 0 0 2px var(--WDS-surface-default, #fff);
+                }
+
+                /* ---- the same, for what a search finds ---- */
+                /* Rows end in an empty column or an Invite button. */
+                ${THIN} ${ROWS} > div:nth-child(n + 3),
+                ${THIN} [data-testid="chatlist-e2e-message"] {
+                    display: none !important;
+                }
+                ${THIN} ${MESSAGE} > div:first-child {
+                    width: 48px !important;
+                    height: 48px !important;
+                    border-radius: 50% !important;
+                    background: var(--whc-face, ${BUBBLE}) center / cover no-repeat rgba(134, 150, 160, 0.22) !important;
+                }
+                /* Section titles: a thin line between sections instead. */
+                ${THIN} [data-testid^="list-item-"]:not(:has([role="gridcell"])) > * {
+                    visibility: hidden !important;
+                }
+                ${THIN} [data-testid^="list-item-"]:not(:has([role="gridcell"])) > * * {
+                    visibility: hidden !important;
+                }
+                ${THIN} [data-testid^="list-item-"]:not(:has([role="gridcell"])):not([style*="translateY(0px)"])::after {
+                    content: "";
+                    position: absolute;
+                    inset: 50% 20px auto;
+                    border-top: 1px solid rgba(134, 150, 160, 0.35);
+                }
+                /* The search icon and the ✕, side by side; both can be clicked. */
+                ${THIN} [data-testid="chat-list-search-container"]:has(button) {
+                    padding-inline: 8px !important;
+                }
+                ${THIN} [data-testid="chat-list-search-container"]:has(button) div:has(> div > input) {
+                    width: 56px !important;
+                    justify-content: space-evenly !important;
+                }
+                ${THIN} [data-testid="chat-list-search-container"] :is(button, div:has(> button), div:has(> div > button)) {
+                    position: relative !important;
+                    z-index: 1 !important;
+                    width: 24px !important;
+                    min-width: 0 !important;
+                    padding: 0 !important;
+                }
+                ${THIN} [data-testid="chat-list-search-container"] button div {
+                    padding: 0 !important;
+                    width: auto !important;
                 }
 
                 /* ---- names only: too thin for the time and the preview ---- */
@@ -1035,7 +1118,8 @@
                 ${NAMES} #side > [data-testid="chat-butterbar"],
                 ${NAMES} #side > [role="status"],
                 ${NAMES} #pane-side ~ *,
-                ${NAMES} ${CELL} [data-testid="cell-frame-primary-detail"] {
+                ${NAMES} ${ROWS} > div:nth-child(n + 3),
+                ${NAMES} ${ROWS} [data-testid="cell-frame-primary-detail"] {
                     display: none !important;
                 }
                 ${NAMES} > header > header {
@@ -1278,6 +1362,9 @@
         document.addEventListener("click", (e) => setTimeout(() => onClickAway(e)), true);
         document.addEventListener("focusin", onSearchFocus);
         document.addEventListener("focusout", onSearchFocus);
+        document.addEventListener("input", (e) => {
+            if (e.target.closest && e.target.closest(SEARCH_BOX) && e.target.value) setSearching(true);
+        });
         setInterval(() => {
             try {
                 updateCaretOcclusion();

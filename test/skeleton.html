@@ -16,6 +16,15 @@
   .avatar { width: 48px; height: 48px; margin: 0 13px; background: #ccc; border-radius: 50%; }
   .text { flex: 1; min-width: 0; }
   [data-testid="cell-frame-title"] { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; visibility: visible; }
+  /* search results: rows laid out by hand, as WhatsApp does */
+  .hit { position: absolute; left: 0; right: 0; }
+  .hit .cell { display: flex; position: relative; height: 72px; margin: 0 10px; }
+  .hit .cell > div:first-child { display: flex; flex: none; }
+  .hit .pic { display: flex; align-items: center; height: 73px; padding: 0 15px 0 13px; margin-top: -1px; }
+  .hit .face { flex: none; width: 48px; height: 48px; border-radius: 50%; background: #ccc; overflow: hidden; }
+  .hit .words { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+  .hit .last { flex: none; display: flex; flex-direction: column; padding: 0 13px 0 0; }
+  .hit h2 { font-size: 15px; margin: 0; padding: 16px 20px 8px; }
   .line { position: relative; white-space: nowrap; overflow: hidden; } /* WhatsApp does this to a row now and then */
   /* WhatsApp marks some of the row's text visible itself */
   [data-testid="cell-frame-title"] span { visibility: visible; }
@@ -45,4 +54,31 @@
   document.querySelector('[role=grid]').innerHTML = chats.map(([name, unread]) => `<div role="row"><div data-testid="cell-frame-container" class="row"><div><div class="avatar"></div></div><div class="text">
     <div><div data-testid="cell-frame-title"><span title="${name}">${name}</span></div><div data-testid="cell-frame-primary-detail"><span data-testid="chat-list-timestamp">12:57</span></div></div>
     <div data-testid="cell-frame-secondary" class="line">See you there${unread ? `<span data-testid="icon-unread-count"><span>${unread}</span></span>` : ''}</div></div></div></div>`).join('');
+
+  // A search: a chat, saved contacts with and without a photo, one who isn't on WhatsApp, and messages (no photo of their own)
+  const pane = document.querySelector('#pane-side'), box = document.querySelector('#side input'), list = pane.innerHTML;
+  const title = (name) => `<div role="gridcell" style="display:flex"><div data-testid="cell-frame-title"><span title="${name}">${name}</span></div>`;
+  const face = (img) => `<div><div class="pic"><div class="face">${img ? '<img width="48" height="48" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">' : '<svg width="48" height="48"></svg>'}</div></div></div>`;
+  const hits = [
+    ['section', 'Chats'], ['chat', 'Blue Lotus Studio'], ['section', 'Contacts'], ['card', 'Marbles'], ['card', 'Lotus Pond Cafe'], ['out', 'Lotus Seed Shop'], ['out', 'Pat Tan'],
+    ['section', 'Messages'], ['message', 'Blue Lotus Studio'], ['message', 'Chess Club [East]'],
+  ];
+  const cell = { section: (n) => `<div><div><h2><span>${n}</span></h2></div></div>`,
+    chat: (n) => `<div role="gridcell"><div><div data-testid="cell-frame-container" class="cell">${face(true)}<div class="words">${title(n)}<div data-testid="cell-frame-primary-detail"><span data-testid="chat-list-timestamp">12:57</span></div></div><div data-testid="cell-frame-secondary" class="line">See you there</div></div></div></div></div>`,
+    card: (n) => `<div role="gridcell"><div role="button"><div data-testid="cell-frame-container" class="cell">${face(n === 'Marbles')}<div class="words">${title(n)}</div><div data-testid="cell-frame-secondary" class="line">Busy</div></div><div class="last"></div></div></div></div>`,
+    out: (n) => `<div role="gridcell"><div data-testid="participant-picker-selection-row-container"><div data-testid="out-contact-cell" class="cell">${face(false)}<div class="words">${title(n)}</div><div data-testid="cell-frame-secondary" class="line">+1 555-010-4321</div></div><div class="last"><button style="width:68px">Invite</button></div></div></div></div>`,
+    message: (n) => `<div role="gridcell"><div><div data-testid="chatlist-message-ABCDEF0123" class="cell"><div></div><div class="words">${title(n)}<div data-testid="cell-frame-primary-detail"><span>12:57</span></div></div><div data-testid="cell-frame-secondary" class="line">where the lotus grows</div></div></div></div></div>` };
+  const clear = document.createElement('div');
+  clear.innerHTML = '<div style="width:44px"><button style="width:44px;height:32px"><svg width="20" height="20"></svg></button></div>';
+  clear.querySelector('button').onclick = () => { box.value = ''; box.blur(); search(); };
+  function search() {
+    const on = box.value !== '';
+    if (on) box.parentElement.after(clear); else clear.remove();
+    let y = 0;
+    pane.innerHTML = !on ? list : `<div><div data-testid="chat-list"><div role="grid" style="position:relative;height:640px">${hits.map(([kind, name], i) => {
+      const h = kind === 'section' ? 44 : 76, row = `<div data-testid="list-item-${i}" role="row" class="hit" data-kind="${kind}" style="height:${h}px;transform:translateY(${y}px)">${cell[kind](name)}</div>`;
+      y += h; return row; }).join('')}</div></div></div><div data-testid="chatlist-e2e-message">Your personal messages are end-to-end encrypted</div>`;
+    for (const row of pane.querySelectorAll('[role="row"]')) row.onclick = () => { document.querySelector('#main').tabIndex = -1; document.querySelector('#main').focus(); };
+  }
+  box.oninput = search;
 </script>
