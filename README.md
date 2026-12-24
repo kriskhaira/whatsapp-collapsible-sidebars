@@ -13,7 +13,10 @@ Fork of [WhatsApp Collapsible Sidebars](https://greasyfork.org/en/scripts/584118
 
 ## Tests
 
-`node test/units.mjs`: which pane gives way at which width, and the initials. Offline.
+`sh test.sh` runs both, offline:
+
+- `test/units.mjs`: which pane gives way at which width, and the initials.
+- `test/smoke.mjs`: the whole script on a small made-up page (`test/skeleton.html`) in a headless Chrome of its own: widths, initials, badges, the divider.
 
 ## Install
 

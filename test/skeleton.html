@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- WhatsApp Web's page reduced to the parts this script touches: same ids, roles and data-testid values, made-up chats, and only the few layout rules that matter (the 748px floor is WhatsApp's own). -->
+<meta charset="utf-8">
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+  .two { display: flex; position: relative; width: 100%; height: 100%; overflow: hidden; }
+  @media (max-width: 748px) { .two.two { min-width: 748px; } }
+  .two > header { width: 64px; min-width: 64px; box-sizing: border-box; padding: 0 12px; overflow: hidden; }
+  .two > div { position: relative; height: 100%; overflow: hidden; }
+  .list { flex: 0 0 45%; display: flex; flex-direction: column; z-index: 200; background: #fff; }
+  .chat { flex-grow: 1; z-index: 100; }
+  .list header header > div, .row, .text > div, #main header { display: flex; }
+  #side { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  #pane-side { flex: 1; overflow: auto; }
+  .row { position: relative; height: 72px; align-items: center; padding: 0 15px 0 10px; }
+  .avatar { width: 48px; height: 48px; margin: 0 13px; background: #ccc; border-radius: 50%; }
+  .text { flex: 1; min-width: 0; }
+  [data-testid="cell-frame-title"] { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; visibility: visible; }
+  .line { position: relative; white-space: nowrap; overflow: hidden; } /* WhatsApp does this to a row now and then */
+  /* WhatsApp marks some of the row's text visible itself */
+  [data-testid="cell-frame-title"] span { visibility: visible; }
+</style>
+<div id="app"><div><div style="height:100vh"><div class="two">
+  <header data-testid="chatlist-header"><button>Chats</button></header>
+  <div class="list">
+    <header data-testid="chatlist-header"><header><div>
+      <div data-testid="drawer-title-body">WhatsApp</div>
+      <div><div><button>Menu</button></div><span data-testid="new-chat-prefetch-wrapper"><button>+</button></span></div>
+    </div></header></header>
+    <div id="side">
+      <div><div data-testid="chat-list-search-container"><div style="display:flex"><div><svg width="20" height="20"></svg></div><div><input role="textbox" placeholder="Search"></div></div></div></div>
+      <div data-testid="chat_list_filters_row">All</div>
+      <div id="pane-side"><button data-testid="locked-chats-entry-point"><svg width="24" height="24"></svg><span>Locked chats</span></button><div role="grid"></div></div>
+      <div role="button"><span>Get WhatsApp for Mac</span></div>
+    </div>
+  </div>
+  <div class="chat"><div id="main">
+    <header data-testid="conversation-header"><div style="flex:1">Blue Lotus Studio</div><div><button>Call</button></div></header>
+    <div><div data-testid="msg-container" style="max-width:65%">Hello! Could you tell me when you open tomorrow, and whether I should book ahead?</div></div>
+  </div></div>
+</div></div></div></div>
+<script>
+  // a person, a group, a bare phone number, one with no unread messages
+  const chats = [['Blue Lotus Studio', 2], ['Chess Club [East]', 14], ['+1 555-010-4321', 1], ['Parcels', 0]];
+  document.querySelector('[role=grid]').innerHTML = chats.map(([name, unread]) => `<div role="row"><div data-testid="cell-frame-container" class="row"><div><div class="avatar"></div></div><div class="text">
+    <div><div data-testid="cell-frame-title"><span title="${name}">${name}</span></div><div data-testid="cell-frame-primary-detail"><span data-testid="chat-list-timestamp">12:57</span></div></div>
+    <div data-testid="cell-frame-secondary" class="line">See you there${unread ? `<span data-testid="icon-unread-count"><span>${unread}</span></span>` : ''}</div></div></div></div>`).join('');
+</script>
