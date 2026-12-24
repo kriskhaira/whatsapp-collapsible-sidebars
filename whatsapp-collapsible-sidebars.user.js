@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.3.0
+// @version     1.4.0
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
@@ -123,9 +123,6 @@
     // HIDE_DELAY: grace period (ms) after the pointer leaves before the chat
     //   list actually hides, so brief overshoots don't collapse it.
     const HIDE_DELAY = 450;
-    // Color of the resize handle before the first resize. Kept subtle so it
-    // blends into WhatsApp instead of being a glaring red bar.
-    const HANDLE_COLOR = "rgba(134, 150, 160, 0.35)";
 
     // Readiness gate: require the chat list pane to exist, then wait for the
     // DOM to go quiet (SETTLE_MS) before doing anything — capped by MAX_WAIT_MS.
@@ -139,22 +136,26 @@
     // wide and scrolls sideways, cutting the chat off on the right. We lift
     // that floor and give up room in this order: the list shrinks, then turns
     // into avatars with initials, then the icon rail hides. From 748px up
-    // nothing changes, unless the divider is dragged too thin for a name and
-    // a time on one line: then the list shows avatars there too.
+    // nothing changes by itself. The divider can be dragged to any width in any
+    // window: names alone on a thin list, avatars with initials at its thinnest.
     const APP_MIN = 748;
     const RAIL_WIDTH = 64;
     const THIN_WIDTH = 72; // avatars + initials
+    const NAMES_MIN = 120; // thinner than this, initials stand in for names
     const TEXT_MIN = 220; // narrowest list with a name and a time on one line
     const CHAT_MIN = 420; // a photo album or PDF card fits whole
     const SEARCH_WIDTH = 280; // the thin list, opened over the chat to search
 
     // Pure: window and settings in, pane widths out. No state, so widening
     // the window again brings back exactly what was set before.
-    function fitPanes({ vw, wanted, thinSet, railOff, railForced, listOff }) {
+    // `peek` is a width he pulled the list out to for the moment, in a window too
+    // narrow to give it: the list is drawn over the chat, which stays where it is.
+    // `drag` is the pointer's width while the divider is held: the list follows it.
+    function fitPanes({ vw, wanted, thinSet, railOff, railForced, listOff, searching = false, peek = 0, drag = 0 }) {
         const narrow = vw < APP_MIN;
         const rail = railOff ? 0 : RAIL_WIDTH;
         let list = listOff ? 0 : wanted;
-        let thin = !listOff && (thinSet || wanted < TEXT_MIN);
+        let thin = !listOff && (thinSet || wanted < NAMES_MIN);
         let room = Infinity; // the widest the list may be
         if (narrow) {
             // Never ask for more chat than his own list width left at 748px.
@@ -167,8 +168,20 @@
         if (thin) list = THIN_WIDTH;
         const railAuto = narrow && !railOff && vw - RAIL_WIDTH - list < CHAT_MIN;
         const railHidden = railOff || (railAuto && !railForced);
-        const chat = vw - (railHidden ? 0 : RAIL_WIDTH) - list;
-        return { narrow, thin, list, room, railAuto, railHidden, chat, tight: narrow && chat < 415 };
+        // Pulled wider than the window gives: over the chat, a strip of it left.
+        const free = vw - (railHidden ? 0 : RAIL_WIDTH);
+        let drawn = list;
+        if (!listOff) {
+            const widest = narrow ? free - 48 : Math.min(free - 48, vw * 0.8);
+            if (narrow) drawn = Math.max(drawn, Math.min(peek, widest));
+            // Results can't be read as initials, nor as names alone.
+            if (searching && drawn < TEXT_MIN) drawn = Math.min(SEARCH_WIDTH, widest);
+            if (drag) drawn = Math.min(Math.max(drag, THIN_WIDTH), widest);
+            // While dragging: the chat makes way if there's room for both.
+            if (drag && (!narrow || drawn < list)) list = drawn;
+        }
+        const names = drawn < NAMES_MIN ? "initials" : drawn < TEXT_MIN ? "names" : "full";
+        return { narrow, thin, list, drawn, names, room, railAuto, railHidden, chat: free - list, tight: narrow && free - list < 415 };
     }
 
     // "Blue Lotus Studio" → BL, "Parcels" → P, a bare phone number → its last 4
@@ -203,6 +216,8 @@
     // He asked for the rail back while a narrow window had hidden it.
     let railForced = false;
     let searching = false; // typing in the list's search box
+    let peekPx = 0; // the list pulled out for the moment (narrow window only)
+    let dragPx = 0; // the divider is being dragged: the pointer's width
     let fit = null; // the last fitPanes() result
     let resizingWindow = false;
     let resizeTimer = null;
@@ -213,8 +228,6 @@
     let isResizing = false;
     let userDefinedFlexBasis =
         parseFloat(getLocalStorageItem("userDefinedFlexBasis")) || 30;
-    let userResizedOnce =
-        getSessionStorageItem("userResizedOnce") === "true" || false;
     let chatListVisible = false;
     let hideTimer = null;
     let lastVisibility = null;
@@ -232,12 +245,6 @@
     // ============================================================
     // STORAGE HELPERS
     // ============================================================
-    function setSessionStorageItem(key, value) {
-        sessionStorage.setItem(key, value);
-    }
-    function getSessionStorageItem(key) {
-        return sessionStorage.getItem(key);
-    }
     function setLocalStorageItem(key, value) {
         localStorage.setItem(key, value);
     }
@@ -253,6 +260,11 @@
      * flex-basis percentages are unreliable in some flex contexts, so we
      * compute pixels from the parent's width.
      */
+    function getParentWidth() {
+        const sidebar = queryFirst(Selectors.sidebar, "sidebar");
+        return sidebar && sidebar.parentElement ? sidebar.parentElement.clientWidth : window.innerWidth;
+    }
+
     function getSidebarPixelWidth(sidebar) {
         const parentWidth = sidebar.parentElement
             ? sidebar.parentElement.clientWidth
@@ -273,8 +285,12 @@
             railOff: railCollapsed,
             railForced,
             listOff: !chatListVisible,
+            searching,
+            peek: peekPx,
+            drag: dragPx,
         });
         if (!fit.railAuto) railForced = false; // wide enough again: back to normal
+        if (!fit.narrow) peekPx = 0;
         return fit;
     }
 
@@ -283,15 +299,17 @@
     function markLook() {
         const look = [
             fit.narrow && "narrow",
-            fit.thin && !searching && "thin",
-            fit.thin && searching && "searching",
+            chatListVisible && fit.names === "initials" && "thin",
+            chatListVisible && fit.names === "names" && "names",
+            fit.drawn > fit.list && "over",
             fit.tight && "tight",
+            isResizing && "dragging",
             fit.railAuto && "rail-auto",
         ].filter(Boolean).join(" ");
         if (document.documentElement.dataset.whc !== look) {
             document.documentElement.dataset.whc = look;
         }
-        watchRows(fit.thin);
+        watchRows(chatListVisible && fit.names === "initials");
     }
 
     // ============================================================
@@ -377,9 +395,8 @@
      */
     function renderChatListStyle() {
         if (!dynamicStyleEl) return;
-        const { list, thin } = computeFit();
+        const { list, drawn: px } = computeFit();
         markLook();
-        const px = thin && searching ? SEARCH_WIDTH : list;
         const transition = isResizing || resizingWindow
             ? "none"
             : "flex-basis .35s ease, max-width .35s ease, min-width .35s ease, width .35s ease";
@@ -393,7 +410,7 @@
                 `.whc-chatlist{flex:0 0 ${px}px!important;` +
                 `max-width:${px}px!important;min-width:${px}px!important;}`;
             if (px !== list) {
-                // Searching: drawn wider over the chat, which doesn't move.
+                // Drawn wider over the chat, which doesn't move.
                 css += `.whc-chatlist{margin-inline-end:${list - px}px!important;z-index:300!important;}`;
             }
         } else {
@@ -475,9 +492,6 @@
             resizeHandle.style.top = "0";
             resizeHandle.style.right = "0";
             resizeHandle.style.cursor = "ew-resize";
-            resizeHandle.style.backgroundColor = userResizedOnce
-                ? "transparent"
-                : HANDLE_COLOR;
             resizeHandle.style.zIndex = "1000";
             sidebar.appendChild(resizeHandle);
 
@@ -498,37 +512,50 @@
         if (!isResizing) return;
         const sidebar = queryFirst(Selectors.sidebar, "sidebar");
         if (!sidebar) return;
-        const { room } = computeFit();
-        // In a very narrow window only the avatars fit: the divider stays put
-        // and the width he set is kept for when the window widens.
-        if (room < TEXT_MIN) return;
-        const base = Math.max(sidebar.parentElement.clientWidth, APP_MIN);
-        const px = Math.min(e.clientX - sidebar.getBoundingClientRect().left, base * 0.8);
-
-        // Too thin for a name and a time on one line: straight to avatars, with
-        // no broken width in between. The last readable width is remembered.
-        thinSet = px < TEXT_MIN;
-        setLocalStorageItem("chatListThin", thinSet);
-        // At the limit a narrow window allows, keep the wider width he had.
-        if (!thinSet && !(px >= room && wantedPx >= room)) {
-            wantedPx = Math.round(Math.min(px, room));
-            userDefinedFlexBasis = (wantedPx / base) * 100;
-        }
+        dragPx = Math.max(1, e.clientX - sidebar.getBoundingClientRect().left);
         renderChatListStyle();
         refreshCaretIcons();
         positionCarets(); // keep the chat-list caret on the edge being dragged
+    }
 
-        if (!userResizedOnce) {
-            userResizedOnce = true;
-            setSessionStorageItem("userResizedOnce", "true");
-            const handle = document.getElementById("resize-handle");
-            if (handle) handle.style.backgroundColor = "transparent";
+    // The divider was let go at `px`: what that means for his settings.
+    function settleDrag(px) {
+        const { narrow, room, thin } = fitPanes({
+            vw: window.innerWidth, wanted: wantedPx, thinSet, railOff: railCollapsed, railForced, listOff: false,
+        });
+        peekPx = 0;
+        if (narrow && (thin || px > room)) {
+            // Wider than this window gives: for the moment only. Nothing is
+            // saved, so the width he set for a wide window stays as it was.
+            if (px >= NAMES_MIN) peekPx = Math.round(px);
+            return;
         }
+        thinSet = px < NAMES_MIN;
+        setLocalStorageItem("chatListThin", thinSet);
+        if (thinSet) return; // the last readable width is remembered
+        const base = Math.max(getParentWidth(), APP_MIN);
+        wantedPx = Math.round(Math.min(px, base * 0.8));
+        userDefinedFlexBasis = (wantedPx / base) * 100;
         setLocalStorageItem("userDefinedFlexBasis", userDefinedFlexBasis);
+    }
+
+    // The pulled-out list goes back when he picks a chat in it or clicks in the
+    // open chat (or drags it back). Never by itself: no timer, not on a scroll.
+    function onClickAway(e) {
+        if (!peekPx || isResizing || !e.target.closest) return;
+        const row = e.target.closest('#pane-side [role="row"], #pane-side [role="listitem"]');
+        if (!row && !e.target.closest("#main")) return;
+        const button = e.target.closest("button, [aria-haspopup]");
+        if (row && button && row.contains(button)) return; // the row's own menu
+        peekPx = 0;
+        renderChatListStyle();
+        animateCarets(420);
     }
 
     function stopResize() {
         isResizing = false;
+        if (dragPx) settleDrag(dragPx);
+        dragPx = 0;
         renderChatListStyle(); // restore transition
         positionCarets();
         document.removeEventListener("mousemove", resizeChatList);
@@ -835,6 +862,13 @@
     // Keyed to data-testid, role and id: WhatsApp's class names change.
     const CELL = '[data-testid="cell-frame-container"]';
     const THIN = 'html[data-whc~="thin"] .whc-chatlist';
+    const NAMES = 'html[data-whc~="names"] .whc-chatlist';
+    const BADGE = '[data-testid="icon-unread-count"]';
+    const REST = ':is([data-testid="cell-frame-secondary"], [data-testid="cell-frame-title"] > div)';
+    // The badge is placed from the row's corner. WhatsApp makes one of the
+    // lines in between its anchor now and then, which put it a line too low.
+    const NO_ANCHOR = `position: static !important; transform: none !important; translate: none !important;
+                    animation: none !important; will-change: auto !important; contain: none !important; filter: none !important;`;
     const NARROW_CSS = `
                 /* WhatsApp's 748px floor is what made the page scroll sideways. */
                 @media (max-width: 748px) {
@@ -939,27 +973,93 @@
                     visibility: hidden !important;
                     pointer-events: none !important;
                 }
-                /* WhatsApp sets visibility on some of the text itself. */
+                /* WhatsApp sets visibility on some of the text itself. Nothing
+                   in here may be the badge's own frame of reference, or it
+                   lands beside its line of text instead of on the avatar. */
                 ${THIN} ${CELL} > div:nth-child(2) * {
                     visibility: hidden !important;
+                    ${NO_ANCHOR}
                 }
                 ${THIN} ${CELL}::after {
                     content: attr(data-whc-initials);
                     font-size: 12px;
                     line-height: 14px;
-                    font-weight: 600;
+                    font-weight: 400;
                     color: var(--WDS-content-default);
                     white-space: nowrap;
                 }
-                ${THIN} ${CELL} > div:nth-child(2) [data-testid="icon-unread-count"],
-                ${THIN} ${CELL} > div:nth-child(2) [data-testid="icon-unread-count"] * {
+                ${THIN} ${CELL} > div:nth-child(2) ${BADGE},
+                ${THIN} ${CELL} > div:nth-child(2) ${BADGE} * {
                     visibility: visible !important;
                 }
-                ${THIN} ${CELL} [data-testid="icon-unread-count"] {
+                ${THIN} ${CELL} > div:nth-child(2) ${BADGE} {
                     position: absolute !important;
                     top: 3px !important;
                     inset-inline-end: 4px !important;
                     box-shadow: 0 0 0 2px var(--WDS-surface-default, #fff);
+                }
+
+                /* ---- names only: too thin for the time and the preview ---- */
+                ${NAMES} > header [data-testid="drawer-title-body"],
+                ${NAMES} > header :has(> [data-testid="new-chat-prefetch-wrapper"]) > :not([data-testid="new-chat-prefetch-wrapper"]),
+                ${NAMES} #side > [data-testid="chat_list_filters_row"],
+                ${NAMES} #side > [data-testid="chat-butterbar"],
+                ${NAMES} #side > [role="status"],
+                ${NAMES} #pane-side ~ *,
+                ${NAMES} ${CELL} [data-testid="cell-frame-primary-detail"] {
+                    display: none !important;
+                }
+                ${NAMES} > header > header {
+                    padding-inline: 12px !important;
+                }
+                ${NAMES} > header > header > div {
+                    justify-content: flex-start !important;
+                }
+                ${NAMES} [data-testid="chat-list-search-container"] {
+                    padding-inline: 12px !important;
+                }
+                ${NAMES} #pane-side > button * {
+                    white-space: nowrap !important;
+                }
+                ${NAMES} ${CELL} {
+                    padding-inline: 0 !important;
+                    margin-inline: 4px !important;
+                }
+                ${NAMES} ${CELL} > div:nth-child(2) {
+                    padding-inline-end: 12px !important;
+                }
+                /* The second line, and what sits beside a community's name,
+                   leave only the unread badge, which goes on the avatar. */
+                ${NAMES} ${CELL} ${REST} {
+                    width: 0 !important;
+                    height: 0 !important;
+                    min-height: 0 !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    flex: none !important;
+                    overflow: hidden !important;
+                }
+                ${NAMES} ${CELL} ${REST},
+                ${NAMES} ${CELL} ${REST} * {
+                    visibility: hidden !important;
+                }
+                ${NAMES} ${CELL} > div:nth-child(2):has(${BADGE}),
+                ${NAMES} ${CELL} > div:nth-child(2) :has(${BADGE}) {
+                    ${NO_ANCHOR}
+                }
+                ${NAMES} ${CELL} > div:nth-child(2) ${BADGE}${BADGE},
+                ${NAMES} ${CELL} > div:nth-child(2) ${BADGE}${BADGE} * {
+                    visibility: visible !important;
+                }
+                ${NAMES} ${CELL} > div:nth-child(2) ${BADGE}${BADGE} {
+                    position: absolute !important;
+                    top: 8px !important;
+                    inset-inline-start: 44px !important;
+                    box-shadow: 0 0 0 2px var(--WDS-surface-default, #fff);
+                }
+                /* The pulled-out list lies over the chat. */
+                html[data-whc~="over"] .whc-chatlist {
+                    box-shadow: 0 0 12px rgba(0, 0, 0, 0.25) !important;
                 }
 
                 /* ---- the rail's button, once the window has hidden the rail ---- */
@@ -1058,10 +1158,26 @@
                     background: rgba(0, 0, 0, 0.65);
                     opacity: 1;
                 }
-                /* Subtle resize handle that brightens on hover instead of a
-                   permanent red bar. */
-                #resize-handle:hover {
-                    background-color: rgba(134, 150, 160, 0.6) !important;
+                /* The divider: a 10px grip that shows as a hairline, and as a
+                   3px bar under the pointer. */
+                #resize-handle::after {
+                    content: "";
+                    position: absolute;
+                    inset-block: 0;
+                    inset-inline-end: 0;
+                    width: 1px;
+                    background: rgba(134, 150, 160, 0.3);
+                }
+                html[data-whc~="thin"] #resize-handle {
+                    width: 12px !important;
+                }
+                #resize-handle:hover::after,
+                html[data-whc~="dragging"] #resize-handle::after {
+                    width: 3px;
+                    background: rgba(134, 150, 160, 0.8);
+                }
+                html[data-whc~="dragging"] * {
+                    cursor: ew-resize !important;
                 }
                 /* Conversation compose: keep typed text the theme default
                    (white in dark mode). Scoped to #main footer so the chat
@@ -1129,6 +1245,8 @@
         // re-renders (it returns early before any hover logic).
         document.addEventListener("mousemove", onMouseMove);
         window.addEventListener("resize", onWindowResize);
+        // After WhatsApp's own handler, so the click has done its job.
+        document.addEventListener("click", (e) => setTimeout(() => onClickAway(e)), true);
         document.addEventListener("focusin", onSearchFocus);
         document.addEventListener("focusout", onSearchFocus);
         setInterval(() => {

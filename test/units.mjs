@@ -10,7 +10,7 @@ assert.ok(from > 0 && to > from, 'the narrow-window block is where the test expe
 const block = src.slice(from, src.lastIndexOf('// ====', to));
 const { fitPanes, initialsOf } = new Function(`${block}\nreturn { fitPanes, initialsOf };`)();
 
-const base = { wanted: 250, thinSet: false, railOff: false, railForced: false, listOff: false };
+const base = { wanted: 250, thinSet: false, railOff: false, railForced: false, listOff: false, searching: false, peek: 0, drag: 0 };
 const fit = (vw, over = {}) => fitPanes({ ...base, vw, ...over });
 const panes = (f) => [f.railHidden ? 0 : 64, f.list, f.chat];
 let n = 0;
@@ -29,18 +29,38 @@ same('500: the chat keeps its usual room', panes(fit(500)), [0, 72, 428]);
 same('360: still whole', panes(fit(360)), [0, 72, 288]);
 // The panes always add up to the window, whatever is set
 for (let vw = 360; vw < 1200; vw += 1)
-  for (const wanted of [80, 219, 220, 250, 340, 500])
+  for (const wanted of [80, 119, 120, 182, 219, 220, 250, 340, 500])
     for (const o of [{}, { railOff: true }, { listOff: true }, { thinSet: true }, { railForced: true }]) {
       const f = fit(vw, { wanted, ...o });
       const [rail, list, chat] = panes(f);
       assert.equal(rail + list + chat, vw);
-      assert.ok(list === 0 || list === 72 || list >= 220, `${vw}/${wanted}: list ${list} is a broken width`);
+      assert.ok(list === 0 || list === 72 || list >= 120, `${vw}/${wanted}: list ${list} is a broken width`);
       if (vw < 748) assert.ok(chat >= (o.railForced ? 224 : 288), `${vw}/${wanted}: chat ${chat}`);
       n++;
     }
 // His own settings
 same('divider dragged thin: avatars at any width', panes(fit(1053, { thinSet: true })), [64, 72, 917]);
-same('a stored width too thin for names: avatars', fit(780, { wanted: 133 }).list, 72);
+same('a stored width too thin for names: avatars', fit(780, { wanted: 110 }).list, 72);
+same('a stored width with room for names alone', [fit(780, { wanted: 133 }).list, fit(780, { wanted: 133 }).names], [133, 'names']);
+// Dragging the divider: the list is as wide as the pointer says, at any window width
+const look = (f) => [f.drawn, f.names, f.chat];
+same('500, dragged to 60: stops at the avatars', look(fit(500, { drag: 60 })), [72, 'initials', 428]);
+same('500, dragged to 119: still initials', look(fit(500, { drag: 119 })), [119, 'initials', 428]);
+same('500, dragged to 120: names, over the chat', look(fit(500, { drag: 120 })), [120, 'names', 428]);
+same('500, dragged to 300: times and previews too', look(fit(500, { drag: 300 })), [300, 'full', 428]);
+same('500, dragged past the edge: a strip of the chat stays', look(fit(500, { drag: 900 })), [452, 'full', 428]);
+same('1053, dragged: the chat makes way', look(fit(1053, { drag: 400 })), [400, 'full', 589]);
+same('780, dragged past the edge: at most 80%', look(fit(780, { drag: 900 })), [624, 'full', 92]);
+same('720, dragged thinner: no gap beside the chat', look(fit(720, { drag: 150 })), [150, 'names', 506]);
+// Let go at a width this window can't give: drawn over the chat for the moment
+same('500, pulled out to 200', look(fit(500, { peek: 200 })), [200, 'names', 428]);
+same('360, pulled out to 400', look(fit(360, { peek: 400 })), [312, 'full', 288]);
+same('a pulled-out list means nothing at 748', look(fit(748, { peek: 400 })), [250, 'full', 434]);
+// Searching needs a readable list
+same('500, searching', look(fit(500, { searching: true })), [280, 'full', 428]);
+same('1053 with avatars by choice, searching', look(fit(1053, { thinSet: true, searching: true })), [280, 'full', 917]);
+same('1053 with a readable list, searching', look(fit(1053, { searching: true })), [250, 'full', 739]);
+same('500, pulled out wider than search needs', look(fit(500, { searching: true, peek: 320 })), [320, 'full', 428]);
 same('rail asked back at 500', panes(fit(500, { railForced: true })), [64, 72, 364]);
 same('rail collapsed by him is not the window hiding it', fit(500, { railOff: true }).railAuto, false);
 same('list collapsed by him stays collapsed', panes(fit(500, { listOff: true })), [64, 0, 436]);

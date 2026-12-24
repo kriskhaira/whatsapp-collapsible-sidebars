@@ -7,8 +7,9 @@ Fork of [WhatsApp Collapsible Sidebars](https://greasyfork.org/en/scripts/584118
 - The chat-list caret now follows the edge while you drag the resize handle. In v1.2 it stayed at the old width until the window was resized.
 - The carets hide when a WhatsApp popover (emoji/GIF picker, menu, dialog) covers them, and clicks pass through to it. In v1.2 they floated on top of the picker.
 - A narrow window works (1.3.0). WhatsApp keeps the page 748px wide and scrolls sideways below that, which cuts the chat off. Now the list shrinks first, then turns into avatars with initials and the unread badge, then the icon rail hides, so the open chat always fits. Widening the window brings back the width you set. A small button under the avatars brings the rail back meanwhile, and the search icon opens the list over the chat.
-- Dragging the divider too thin for a name and a time snaps the list to the same avatars, at any window width.
-- From 748px up nothing else changes.
+- The divider moves the list to any width in any window (1.4.0). In a window too narrow for that width the list lies over the chat for the moment, so you can read the full names: a click on a chat or in the open chat, or dragging it back, returns the avatars, and your saved width stays as it was. Under 220px a row is the name alone; under 120px it is the avatar and initials.
+- The divider is a hairline until you point at it.
+- From 748px up nothing changes by itself.
 
 ## Tests
 
