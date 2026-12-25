@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name        WhatsApp Collapsible Sidebars (kriskhaira fork)
 // @namespace   kriskhaira
-// @version     1.5.3
+// @version     1.5.4
 // @grant       none
 // @license     GNU GPLv3
 // @author      JackMBurch
 // @contributor imxitiz (original author)
 // @contributor kriskhaira (fork: carets follow the resize drag, hide under popovers; panes adapt to a narrow window)
 // @homepageURL https://github.com/kriskhaira/whatsapp-collapsible-sidebars
-// @match       https://web.whatsapp.com/
+// @match       https://web.whatsapp.com/*
+// @noframes
 // @description Collapse/expand the WhatsApp Web icon rail AND the chat list with clickable carets (chat-list caret on by default; falls back to hover show/hide when disabled), plus a draggable handle to resize the chat list width. In a narrow window the list shrinks to avatars with initials, then the rail hides, so the open chat always fits.
 // @downloadURL https://raw.githubusercontent.com/kriskhaira/whatsapp-collapsible-sidebars/main/whatsapp-collapsible-sidebars.user.js
 // @updateURL   https://raw.githubusercontent.com/kriskhaira/whatsapp-collapsible-sidebars/main/whatsapp-collapsible-sidebars.user.js

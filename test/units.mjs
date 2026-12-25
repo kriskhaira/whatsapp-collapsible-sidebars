@@ -87,4 +87,9 @@ for (const [name, want] of [
   ['+60 17-000 4321', '4321'], ['\u202a+60\u00a017‑000\u00a04321\u202c', '4321'], ['(555) 000-1234', '1234'], ['999', '999'], ['0042', '0042'], ['', ''], [null, ''],
 ]) same(`initials of ${JSON.stringify(name)}`, initialsOf(name), want);
 
+// The script starts on every WhatsApp Web address: a link to a phone number loads /send?phone=…, not the home page
+const match = src.match(/^\/\/ @match\s+(\S+)$/m)[1];
+const pattern = new RegExp(`^${match.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+for (const url of ['https://web.whatsapp.com/', 'https://web.whatsapp.com/send?phone=60123456789']) same(`starts on ${url}`, pattern.test(url), true);
+
 console.log(`${n} checks passed`);

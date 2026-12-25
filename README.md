@@ -11,6 +11,7 @@ Fork of [WhatsApp Collapsible Sidebars](https://greasyfork.org/en/scripts/584118
 - Initials (1.5.1): two words give the first letter of each, three or more the first letter of the first three, small joining words aside (Blue Lotus Studio, BLS). One word gives its first letter and next consonant (Marbles, MR), or its second letter when there is none (Lee, LE).
 - Searching from the thin list (1.5.2): the list opens over the chat while you choose. Pick a result, or click in the chat, and it goes thin again with the results still there, each a picture with initials (hover for the name, date and words). Click the search icon to open it again, or the ✕ to clear it.
 - The divider is a hairline until you point at it.
+- The script starts on every WhatsApp Web address (1.5.4). A link to a phone number loads `/send?phone=…`, where v1.2 to 1.5.3 never started, so the divider and carets were missing until a reload.
 - From 748px up nothing changes by itself.
 
 ## Tests
